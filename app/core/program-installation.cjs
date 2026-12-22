@@ -67,7 +67,9 @@ class ProgramInstaller {
     Object.assign(this, { platform, arch, run });
   }
   // macOS lists the running executables; Windows refuses write access to a running program file. Linux keeps a running
-  // AppImage usable when it is replaced, so it never has to wait.
+  // AppImage usable when it is replaced, so it never has to wait. On macOS a background process from the bundle does not
+  // hold back an update either: AI apps, for example, keep a program's MCP server open long after its window was closed.
+  // The bundle is replaced by renaming, so such a process keeps its files and uses the new version at its next start.
   async isRunning(target, current) {
     const programs = current.programs || [{ executable: current.executable }];
     if (this.platform === 'win32') {
@@ -88,10 +90,23 @@ class ProgramInstaller {
       maxBuffer: 4 * 1048576
     });
     const prefixes = programs.map(item => path.join(target, item.executable, 'Contents', 'MacOS') + path.sep);
-    return stdout.split('\n').some(line => {
-      const command = line.trim().replace(/^\d+\s+/, '');
-      return prefixes.some(prefix => command.startsWith(prefix));
-    });
+    const pids = stdout
+      .split('\n')
+      .map(line => /^\s*(\d+)\s+(.*)$/.exec(line))
+      .filter(match => match && prefixes.some(prefix => match[2].startsWith(prefix)))
+      .map(match => match[1]);
+    return pids.length > 0 && (await this.hasInterface(pids));
+  }
+  // macOS registers every program with a window, Dock or menu bar icon as an application. Without a usable list the
+  // processes count as the open program.
+  async hasInterface(pids) {
+    const { stdout } = await this.run('/usr/bin/lsappinfo', ['list'], {
+      timeout: 10000,
+      maxBuffer: 4 * 1048576
+    }).catch(() => ({ stdout: '' }));
+    const applications = [...stdout.matchAll(/\bpid\s*=\s*(\d+)\s+type="([^"]*)"/g)];
+    if (!applications.length) return true;
+    return applications.some(([, pid, type]) => type !== 'BackgroundOnly' && pids.includes(pid));
   }
   async ensureNotRunning(target, current) {
     if (!(await this.isRunning(target, current))) return;

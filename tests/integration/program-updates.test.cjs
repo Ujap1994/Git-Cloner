@@ -18,6 +18,7 @@ function stubInstaller(t, { running }) {
   Object.assign(proto, {
     async install({ record }) {
       calls.push(record.releaseInfo.tag);
+      if (running.error) throw running.error;
       if (running.value) throw Object.assign(new Error('Das Programm läuft noch.'), { code: 'PROGRAM_RUNNING' });
       return {
         status: 'installed',
@@ -104,6 +105,15 @@ test('an update for a running program is installed after the program quits', asy
   assert.equal(notices.length, 1);
   await runtime.installAfterExit();
   assert.deepEqual(calls, ['v2', 'v2']);
+});
+
+test('a busy file is reported as a running program only on Windows', async t => {
+  const { runtime, target } = await setup(t, 'after-exit'),
+    error = Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+  stubInstaller(t, { running: { value: false, target, error } });
+  const installation = await runtime.installStored('record');
+  assert.equal(installation.status, process.platform === 'win32' ? 'waiting' : 'error');
+  assert.match(installation.message, /^EBUSY/);
 });
 
 test('with installation at the next check, a running program is not watched', async t => {
