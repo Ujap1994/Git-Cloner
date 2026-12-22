@@ -5,6 +5,7 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
+const { setTimeout: sleep } = require('node:timers/promises');
 const { repository } = require('../helpers/repository.cjs');
 const { ProgramInstaller } = require('../../app/core/program-installation.cjs');
 const run = promisify(execFile);
@@ -124,13 +125,12 @@ for (const extension of ['zip', 'dmg'])
       assert.equal(name, 'Example.app');
       await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', path.join(output, name)]);
       assert(await fs.stat(path.join(output, name, 'Contents', 'MacOS', 'Example')));
+      // The fixture has no window, like an MCP server that an AI app keeps open, so it does not hold back an update.
       if (extension === 'zip') {
         const child = spawn(path.join(output, name, 'Contents', 'MacOS', 'Example'), ['30']);
         await once(child, 'spawn');
         try {
-          await assert.rejects(new ProgramInstaller().ensureNotRunning(output, { executable: name }), {
-            code: 'PROGRAM_RUNNING'
-          });
+          await new ProgramInstaller().ensureNotRunning(output, { executable: name });
         } finally {
           const ended = once(child, 'exit');
           child.kill();
@@ -139,6 +139,78 @@ for (const extension of ['zip', 'dmg'])
       }
     }
   );
+test(
+  'native macOS waits for an open app but not for a background process from the same bundle',
+  { skip: process.platform !== 'darwin', timeout: 120000 },
+  async t => {
+    const f = await repository(t),
+      // ps prints resolved paths; the installer works with the resolved program folder as well.
+      root = await fs.realpath(f.root),
+      contents = path.join(root, 'Window.app', 'Contents'),
+      binary = path.join(contents, 'MacOS', 'Window'),
+      code = path.join(root, 'window.m');
+    await fs.mkdir(path.join(contents, 'MacOS'), { recursive: true });
+    // Started with an argument it only sleeps; without one it opens as a normal application.
+    await fs.writeFile(
+      code,
+      '#import <Cocoa/Cocoa.h>\nint main(int argc, char **argv) {\n  if (argc > 1) { sleep(60); return 0; }\n  @autoreleasepool {\n    [NSApplication sharedApplication];\n    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];\n    [NSApp run];\n  }\n  return 0;\n}\n'
+    );
+    await run('/usr/bin/clang', [
+      '-arch',
+      process.arch === 'x64' ? 'x86_64' : 'arm64',
+      '-framework',
+      'Cocoa',
+      code,
+      '-o',
+      binary
+    ]);
+    await fs.writeFile(
+      path.join(contents, 'Info.plist'),
+      '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.window</string><key>CFBundleExecutable</key><string>Window</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string></dict></plist>'
+    );
+    await run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', path.join(root, 'Window.app')]);
+    const installer = new ProgramInstaller(),
+      current = { executable: 'Window.app' },
+      children = [];
+    const start = async args => {
+      const child = spawn(binary, args, { stdio: 'ignore' });
+      children.push(child);
+      await once(child, 'spawn');
+      return child;
+    };
+    const stop = async child => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const ended = once(child, 'exit');
+      child.kill('SIGKILL');
+      await ended;
+    };
+    try {
+      await start(['--cli', 'mcp']);
+      // A pause gives the process time to appear in both lists before the negative check.
+      await sleep(2000);
+      const { stdout } = await run('/bin/ps', ['-U', String(process.getuid()), '-o', 'command=']);
+      assert(stdout.includes(binary + ' --cli mcp'));
+      assert.equal(await installer.isRunning(root, current), false);
+      const app = await start([]);
+      let open = false;
+      for (let attempt = 0; attempt < 40 && !open; attempt++) {
+        await sleep(250);
+        open = await installer.isRunning(root, current);
+      }
+      assert.equal(open, true);
+      await assert.rejects(installer.ensureNotRunning(root, current), { code: 'PROGRAM_RUNNING' });
+      await stop(app);
+      open = true;
+      for (let attempt = 0; attempt < 40 && open; attempt++) {
+        await sleep(250);
+        open = await installer.isRunning(root, current);
+      }
+      assert.equal(open, false);
+    } finally {
+      for (const child of children) await stop(child);
+    }
+  }
+);
 test(
   'native macOS installs and keeps a signed app from a DMG whose files carry Finder layout data',
   { skip: process.platform !== 'darwin', timeout: 180000 },

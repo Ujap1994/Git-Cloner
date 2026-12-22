@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- On macOS, a closed program no longer counts as running because another app keeps a background process from its bundle open, such as an MCP server used by Claude.
+- On macOS and Linux, a busy file or mounted image is reported as an installation error instead of a running program.
+
 ## 3.7.0
 
 ### Added

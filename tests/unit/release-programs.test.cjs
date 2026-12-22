@@ -278,6 +278,43 @@ test('a release file published under a second name counts as one program only wi
     [1, 3]
   );
 });
+test('on macOS only a program with an interface counts as running, not a background process from its bundle', async () => {
+  const { ProgramInstaller } = require('../../app/core/program-installation.cjs'),
+    target = path.join(path.sep, 'Programs', 'demo', 'cad'),
+    binary = path.join(target, 'Cad.app', 'Contents', 'MacOS', 'Cad'),
+    current = { executable: 'Cad.app' },
+    getuid = process.getuid;
+  let processes, apps;
+  const app = (pid, type) => `12) "Any" ASN:0x0-0x1c01c: \n    pid = ${pid} type="${type}" flavor=3 Arch=ARM64 \n`;
+  const run = async file => {
+    if (file === '/bin/ps') return { stdout: processes.join('\n') + '\n' };
+    assert.equal(file, '/usr/bin/lsappinfo');
+    if (apps === null) throw new Error('lsappinfo is unavailable');
+    return { stdout: apps.join('') };
+  };
+  const running = (nextProcesses, nextApps) => {
+    processes = nextProcesses;
+    apps = nextApps;
+    return new ProgramInstaller({ platform: 'darwin', arch: 'arm64', run }).isRunning(target, current);
+  };
+  const finder = app(400, 'Foreground'),
+    server = `  812 ${binary} --cli mcp`,
+    window = `  900 ${binary}`;
+  process.getuid ??= () => 501;
+  try {
+    assert.equal(await running(['  1 /sbin/launchd'], null), false);
+    // An AI app keeps the MCP server of a closed program open.
+    assert.equal(await running([server], [finder]), false);
+    assert.equal(await running([server], [finder, app(812, 'BackgroundOnly')]), false);
+    assert.equal(await running([server, window], [finder, app(900, 'Foreground')]), true);
+    assert.equal(await running([window], [finder, app(900, 'UIElement')]), true);
+    // Without a usable list of applications the program is left alone.
+    assert.equal(await running([server], null), true);
+    assert.equal(await running([server], ['unexpected output']), true);
+  } finally {
+    if (!getuid) delete process.getuid;
+  }
+});
 test('a Finder .DS_Store in the program folder does not block updates while other foreign files still do', async t => {
   const fs = require('node:fs/promises'),
     { owned } = require('../../app/core/program-installation.cjs');

@@ -681,7 +681,8 @@ class Runtime extends EventEmitter {
         warning = 'Programmverknüpfungen: ' + error.message;
       }
     } catch (error) {
-      const waiting = ['PROGRAM_RUNNING', 'EBUSY'].includes(error.code);
+      // Only Windows locks the files of a running program; elsewhere EBUSY has another cause, such as a mounted image.
+      const waiting = error.code === 'PROGRAM_RUNNING' || (error.code === 'EBUSY' && process.platform === 'win32');
       const message =
         waiting && mode === 'next-check'
           ? 'Das Programm läuft noch. Die Installation wird bei der nächsten Prüfung erneut versucht.'
