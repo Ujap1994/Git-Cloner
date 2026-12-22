@@ -36,7 +36,10 @@ async function partial(t, encrypted = false) {
           new ReadableStream({
             start(controller) {
               controller.enqueue(Buffer.alloc(192, 1));
-              setTimeout(() => controller.error(new Error('broken transfer')), 100);
+            },
+            // Called once the queued bytes were read. An earlier error would discard them on a slow computer.
+            pull(controller) {
+              controller.error(new Error('broken transfer'));
             }
           }),
           { headers: { etag: '"fixture"' } }

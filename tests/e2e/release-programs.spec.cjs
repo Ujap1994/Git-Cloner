@@ -51,7 +51,10 @@ async function parts(f) {
           new ReadableStream({
             start(controller) {
               controller.enqueue(Buffer.alloc(192, 1));
-              setTimeout(() => controller.error(new Error('interrupted')), 100);
+            },
+            // Called once the queued bytes were read. An earlier error would discard them on a slow computer.
+            pull(controller) {
+              controller.error(new Error('interrupted'));
             }
           }),
           { headers: { etag: '"fixture"' } }
