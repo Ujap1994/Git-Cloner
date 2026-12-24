@@ -1,10 +1,16 @@
 # Changelog
 
+## 3.7.2
+
+### Fixed
+
+- On macOS 27, a closed program with a background process no longer counts as running. The fix from 3.7.1 did not understand the list of open applications that this macOS version prints and kept waiting.
+
 ## 3.7.1
 
 ### Fixed
 
-- On macOS, a closed program no longer counts as running because another app keeps a background process from its bundle open, such as an MCP server used by Claude.
+- On macOS, a closed program no longer counts as running because another app keeps a background process from its bundle open, such as an MCP server.
 - On macOS and Linux, a busy file or mounted image is reported as an installation error instead of a running program.
 
 ## 3.7.0

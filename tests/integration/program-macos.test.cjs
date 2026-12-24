@@ -22,7 +22,7 @@ for (const extension of ['zip', 'dmg'])
       await fs.mkdir(programs);
       await fs.mkdir(desktop);
       const code = path.join(f.root, 'fixture.c');
-      await fs.writeFile(code, '#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n');
+      await fs.writeFile(code, '#include <unistd.h>\nint main(void) { sleep(300); return 0; }\n');
       for (const name of ['Writer', 'Viewer']) {
         const app = path.join(content, name + '.app'),
           contents = path.join(app, 'Contents');
@@ -69,7 +69,18 @@ for (const extension of ['zip', 'dmg'])
       assert.equal(shortcuts.count, 2);
       f.releases[0].tag_name = 'v2';
       const next = await f.sync(),
+        writer = path.join(await fs.realpath(installed.destination), 'Writer.app', 'Contents', 'MacOS', 'Writer'),
+        background = spawn(writer, ['--cli', 'mcp'], { stdio: 'ignore' });
+      await once(background, 'spawn');
+      let updated;
+      try {
+        // The update replaces the program while a background process from its bundle keeps running undisturbed.
         updated = await installer.install({ source: f.source, record: next, git: f.git });
+        assert.equal(background.exitCode ?? background.signalCode, null);
+      } finally {
+        const ended = once(background, 'exit');
+        if (background.kill()) await ended;
+      }
       assert.equal(updated.status, 'installed');
       assert.equal(updated.tag, 'v2');
       await links.sync({ source: f.source, installation: updated, previous: { shortcuts } });

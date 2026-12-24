@@ -1,6 +1,6 @@
 {
   "name": "git-cloner",
-  "version": "3.7.1",
+  "version": "3.7.2",
   "description": "Scheduled Git backups and managed release installations on your own drive.",
   "author": "Ujap1994",
   "license": "MIT",
