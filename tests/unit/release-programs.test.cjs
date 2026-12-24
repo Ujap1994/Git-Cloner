@@ -285,7 +285,19 @@ test('on macOS only a program with an interface counts as running, not a backgro
     current = { executable: 'Cad.app' },
     getuid = process.getuid;
   let processes, apps;
-  const app = (pid, type) => `12) "Any" ASN:0x0-0x1c01c: \n    pid = ${pid} type="${type}" flavor=3 Arch=ARM64 \n`;
+  // Line formats recorded from lsappinfo. macOS 27 prints a token and optional flags between the process ID and the type.
+  const token = pid => `token=[sess=100020 pid=${pid} uid:501,501,501 g:20,20 pV:976]`,
+    formats = {
+      plain: (pid, type) => `pid = ${pid} type="${type}" flavor=3 Version="1" fileType="APPL" Arch=ARM64 `,
+      token: (pid, type) =>
+        `pid = ${pid} ${token(pid)} type="${type}" flavor=3 Version="1" fileType="APPL" Arch=ARM64 `,
+      flag: (pid, type) =>
+        `pid = ${pid} ${token(pid)} !signalled type="${type}" flavor=2 Version=[ NULL ]  Arch=ARM64 `,
+      flags: (pid, type) =>
+        `pid = ${pid} ${token(pid)} !cgsConnection !signalled type="${type}" flavor=[ NULL ]  fileType="XPC!" Arch=ARM64 sandboxed `
+    };
+  let format;
+  const app = (pid, type) => `12) "Any" ASN:0x0-0x1c01c: \n    ${format(pid, type)}\n    coalition: 388  { ${pid} }\n`;
   const run = async file => {
     if (file === '/bin/ps') return { stdout: processes.join('\n') + '\n' };
     assert.equal(file, '/usr/bin/lsappinfo');
@@ -297,17 +309,20 @@ test('on macOS only a program with an interface counts as running, not a backgro
     apps = nextApps;
     return new ProgramInstaller({ platform: 'darwin', arch: 'arm64', run }).isRunning(target, current);
   };
-  const finder = app(400, 'Foreground'),
-    server = `  812 ${binary} --cli mcp`,
+  const server = `  812 ${binary} --cli mcp`,
     window = `  900 ${binary}`;
   process.getuid ??= () => 501;
   try {
     assert.equal(await running(['  1 /sbin/launchd'], null), false);
-    // An AI app keeps the MCP server of a closed program open.
-    assert.equal(await running([server], [finder]), false);
-    assert.equal(await running([server], [finder, app(812, 'BackgroundOnly')]), false);
-    assert.equal(await running([server, window], [finder, app(900, 'Foreground')]), true);
-    assert.equal(await running([window], [finder, app(900, 'UIElement')]), true);
+    for (const [name, line] of Object.entries(formats)) {
+      format = line;
+      const finder = app(400, 'Foreground');
+      // An AI app keeps the MCP server of a closed program open.
+      assert.equal(await running([server], [finder]), false, name);
+      assert.equal(await running([server], [finder, app(812, 'BackgroundOnly')]), false, name);
+      assert.equal(await running([server, window], [finder, app(900, 'Foreground')]), true, name);
+      assert.equal(await running([window], [finder, app(900, 'UIElement')]), true, name);
+    }
     // Without a usable list of applications the program is left alone.
     assert.equal(await running([server], null), true);
     assert.equal(await running([server], ['unexpected output']), true);

@@ -104,7 +104,8 @@ class ProgramInstaller {
       timeout: 10000,
       maxBuffer: 4 * 1048576
     }).catch(() => ({ stdout: '' }));
-    const applications = [...stdout.matchAll(/\bpid\s*=\s*(\d+)\s+type="([^"]*)"/g)];
+    // Newer macOS versions print further fields, such as a token, between the process ID and the type on the same line.
+    const applications = [...stdout.matchAll(/\bpid = (\d+)\b[^\n]*?\btype="([^"]*)"/g)];
     if (!applications.length) return true;
     return applications.some(([, pid, type]) => type !== 'BackgroundOnly' && pids.includes(pid));
   }
